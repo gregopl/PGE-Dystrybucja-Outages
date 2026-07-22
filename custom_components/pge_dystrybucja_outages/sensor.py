@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant
@@ -11,18 +12,22 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, ATTR_MATCHED, CONF_CITY_SYM, CONF_STREET_SYM, CONF_CITY_LABEL, CONF_STREET_LABEL
 from .coordinator import PGEOutageCoordinator
 
+# PGE zwraca czas lokalny (Polska) bez oznaczenia strefy
+PGE_TZ = ZoneInfo("Europe/Warsaw")
+
 def _parse_dt_aware(s: str | None):
     if not s:
         return None
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            # gola data z PGE to czas lokalny Europe/Warsaw, nie UTC
+            dt = dt.replace(tzinfo=PGE_TZ)
         return dt
     except Exception:
         for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
             try:
-                return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+                return datetime.strptime(s, fmt).replace(tzinfo=PGE_TZ)
             except Exception:
                 continue
     return None
