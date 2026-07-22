@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, List
 
 from homeassistant.core import HomeAssistant
@@ -24,6 +25,9 @@ from .api import PGEApi
 
 _LOGGER = logging.getLogger(__name__)
 
+# PGE zwraca czas lokalny (Polska) bez oznaczenia strefy w polach startAt/stopAt
+PGE_TZ = ZoneInfo("Europe/Warsaw")
+
 @dataclass
 class Outage:
     id: str
@@ -41,12 +45,13 @@ def _parse_dt_aware(x: str | None) -> datetime | None:
     try:
         dt = datetime.fromisoformat(x.replace("Z", "+00:00"))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            # gola data z PGE to czas lokalny Europe/Warsaw, nie UTC
+            dt = dt.replace(tzinfo=PGE_TZ)
         return dt
     except Exception:
         for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
             try:
-                return datetime.strptime(x, fmt).replace(tzinfo=timezone.utc)
+                return datetime.strptime(x, fmt).replace(tzinfo=PGE_TZ)
             except Exception:
                 continue
     return None
