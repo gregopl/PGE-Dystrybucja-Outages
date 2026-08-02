@@ -1,13 +1,17 @@
 
 from __future__ import annotations
 import asyncio
+import logging
 import voluptuous as vol
 from typing import List, Tuple
+import json
 from aiohttp import ClientError, ClientTimeout
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import selector
+
+_LOGGER = logging.getLogger(__name__)
 
 from .const import (
     DOMAIN,
@@ -55,7 +59,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def _get_json(self, url: str, params: dict):
         session = async_get_clientsession(self.hass)
         async with session.get(url, params=params, headers=HEADERS, timeout=TIMEOUT) as resp:
-            return await resp.json(content_type=None)
+            if resp.status >= 400:
+                text = await resp.text()
+                _LOGGER.error("PGE Falcon API HTTP %s for %s; body: %r", resp.status, url, text[:300])
+                raise ClientError(f"HTTP {resp.status}")
+            try:
+                return await resp.json(content_type=None)
+            except Exception as err:
+                text = await resp.text()
+                _LOGGER.error("PGE Falcon API JSON parse error for %s: %s; body: %r", url, err, text[:300])
+                raise
 
     async def _tr(self, key_suffix: str, default: str) -> str:
         try:
@@ -105,7 +118,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             city = (user_input.get(CONF_CITY) or "").strip()
             if city:
                 try:
-                    data = await self._get_json(f"{FALCON_BASE}/teryt-city", {"name": city})
+                    data = await self._get_json(f"{FALCON_BASE}/teryt-city", {"cityName": city})
                     if isinstance(data, list) and data:
                         if len(data) == 1:
                             c = data[0]
@@ -130,9 +143,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             return self.async_show_form(step_id="pick_city", data_schema=schema)
                     else:
                         errors[CONF_CITY] = "city_not_found"
-                except (ClientError, asyncio.TimeoutError):
+                except (ClientError, asyncio.TimeoutError, json.JSONDecodeError):
                     errors["base"] = "cannot_connect"
-                except Exception:
+                except Exception as err:
+                    _LOGGER.exception("Unexpected error during city lookup: %s", err)
                     errors["base"] = "unknown"
             else:
                 errors[CONF_CITY] = "city_required"
@@ -198,9 +212,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             return self.async_show_form(step_id="pick_street", data_schema=schema)
                     else:
                         errors[CONF_STREET] = "street_not_found"
-                except (ClientError, asyncio.TimeoutError):
+                except (ClientError, asyncio.TimeoutError, json.JSONDecodeError):
                     errors["base"] = "cannot_connect"
-                except Exception:
+                except Exception as err:
+                    _LOGGER.exception("Unexpected error during street lookup: %s", err)
                     errors["base"] = "unknown"
             else:
                 errors[CONF_STREET] = "street_required"

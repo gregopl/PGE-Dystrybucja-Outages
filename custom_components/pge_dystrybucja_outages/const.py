@@ -7,7 +7,7 @@ PLATFORMS = ["sensor"]
 DEFAULT_SCAN_INTERVAL = 120  # minutes
 
 API_BASE = "https://power-outage.gkpge.pl/api/power-outage"
-FALCON_BASE = "https://falcon.gkpge.pl"
+FALCON_BASE = "https://falcon.gkpge.pl/public"
 
 CONF_CITY = "city"
 CONF_STREET = "street"
