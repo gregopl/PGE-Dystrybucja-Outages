@@ -13,11 +13,11 @@ from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import PGEApi
+from .calendar_sync import CalendarSync
 from .const import (
     ATTR_ITEMS,
     ATTR_MATCHED,
@@ -25,8 +25,6 @@ from .const import (
     CONF_CITY_SYM,
     CONF_STREET_SYM,
     DOMAIN,
-    STORAGE_KEY,
-    STORAGE_VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,9 +91,10 @@ class PGEOutageCoordinator(DataUpdateCoordinator[dict]):
         )
         self.entry = entry
         self.api = PGEApi(async_get_clientsession(hass))
-        self._store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{entry.entry_id}")
-        self._pushed_ids: set[str] = set()
-        self._calendar_entity = entry.data.get(CONF_CALENDAR_ENTITY)
+        calendar_entity = entry.data.get(CONF_CALENDAR_ENTITY)
+        self._calendar = (
+            CalendarSync(hass, entry, calendar_entity) if calendar_entity else None
+        )
 
     async def _async_update_data(self) -> dict:
         try:
@@ -113,8 +112,8 @@ class PGEOutageCoordinator(DataUpdateCoordinator[dict]):
         ]
         outages = [window for item in matched for window in _intervals(item)]
 
-        if self._calendar_entity:
-            await self._async_add_events(outages)
+        if self._calendar:
+            await self._calendar.async_sync(outages)
 
         now = dt_util.utcnow()
         selected = current_or_next(outages, now)
@@ -129,48 +128,3 @@ class PGEOutageCoordinator(DataUpdateCoordinator[dict]):
             "next_street": selected.raw.get("streetName") if selected else None,
             "count": len(matched),
         }
-
-    async def _async_add_events(self, outages: list[Outage]) -> None:
-        if not self._pushed_ids:
-            data = await self._store.async_load()
-            if isinstance(data, dict):
-                self._pushed_ids = set(data.get("ids", []))
-
-        changed = False
-        for outage in outages:
-            it = outage.raw
-            oid = str(it.get("id") or it.get("uuid") or "")
-            if not outage.end or not oid or oid in self._pushed_ids:
-                continue
-            # Older versions stored the parent ID for the entire notice.
-            if outage.split:
-                oid = f"{oid}@{int(outage.start.timestamp())}"
-                if oid in self._pushed_ids:
-                    continue
-            summary = "Awaria" if it.get("type") == 1 else "Planowane"
-            svc_data = {
-                "entity_id": self._calendar_entity,
-                "summary": f"PGE Wyłączenie: {summary}",
-                "description": it.get("description") or "",
-                "start_date_time": outage.start.isoformat(),
-                "end_date_time": outage.end.isoformat(),
-            }
-            location = ", ".join(
-                filter(None, (it.get("cityName"), it.get("streetName")))
-            )
-            if location:
-                svc_data["location"] = location
-
-            try:
-                # A failed write must remain eligible for the next refresh.
-                await self.hass.services.async_call(
-                    "calendar", "create_event", svc_data, blocking=True
-                )
-            except Exception as err:  # noqa: BLE001 - calendar failures must not hide outages
-                _LOGGER.warning("Failed to create calendar event for %s: %s", oid, err)
-                continue
-            self._pushed_ids.add(oid)
-            changed = True
-
-        if changed:
-            await self._store.async_save({"ids": sorted(self._pushed_ids)})

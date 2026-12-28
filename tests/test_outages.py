@@ -39,8 +39,8 @@ PLANNED = {
 NOW = datetime(2026, 12, 5, 23, 40, tzinfo=UTC)
 
 
-def make_entry(calendar=False):
-    data = {"city_sym": "123", "street_sym": "456"}
+def make_entry(calendar=False, city_sym="123"):
+    data = {"city_sym": city_sym, "street_sym": "456"}
     if calendar:
         data["calendar_entity"] = "calendar.local"
     return config_entries.ConfigEntry(
@@ -52,7 +52,7 @@ def make_entry(calendar=False):
         discovery_keys=MappingProxyType({}),
         options={},
         source="user",
-        unique_id="123_456",
+        unique_id=f"{city_sym}_456",
         subentries_data=[],
     )
 
@@ -177,6 +177,7 @@ async def test_failed_calendar_write_is_retried_and_success_persists(hass):
             raise HomeAssistantError("Temporary failure")
 
     hass.services.async_register("calendar", "create_event", create)
+    hass.states.async_set("calendar.local", "off")
     entry = make_entry(calendar=True)
     with patch.object(PGEApi, "fetch", return_value=[ACTIVE]):
         await hass.config_entries.async_add(entry)
@@ -259,8 +260,7 @@ def test_warsaw_and_explicit_offsets(raw, expected):
     assert _parse_dt_aware(raw).astimezone(UTC).isoformat() == expected
 
 
-@pytest.mark.asyncio
-async def test_real_local_calendar(hass):
+async def setup_local_calendar(hass):
     """Use HA's calendar service and ICS storage without starting a web server."""
     hass.http = MagicMock()
     hass.config.components.update({"http", "file_upload"})
@@ -284,28 +284,60 @@ async def test_real_local_calendar(hass):
         await hass.async_block_till_done()
         assert calendar.state == config_entries.ConfigEntryState.LOADED
         assert hass.states.get("calendar.local") is not None
-        entry = make_entry(calendar=True)
-        with patch.object(PGEApi, "fetch", return_value=[ACTIVE, PLANNED]):
-            await hass.config_entries.async_add(entry)
-            await hass.async_block_till_done()
-            assert entry.state == config_entries.ConfigEntryState.LOADED
-            await hass.data[DOMAIN][entry.entry_id].async_refresh()
-            events = await hass.services.async_call(
-                "calendar",
-                "get_events",
-                {
-                    "entity_id": "calendar.local",
-                    "start_date_time": "2026-12-05T00:00:00Z",
-                    "end_date_time": "2026-12-07T00:00:00Z",
-                },
-                blocking=True,
-                return_response=True,
-            )
-            assert [e["summary"] for e in events["calendar.local"]["events"]] == [
+        return calendar
+
+
+async def get_local_events(hass):
+    events = await hass.services.async_call(
+        "calendar",
+        "get_events",
+        {
+            "entity_id": "calendar.local",
+            "start_date_time": "2026-12-05T00:00:00Z",
+            "end_date_time": "2026-12-07T00:00:00Z",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    return [e["summary"] for e in events["calendar.local"]["events"]]
+
+
+@pytest.mark.asyncio
+async def test_real_local_calendar(hass):
+    calendar = await setup_local_calendar(hass)
+    entry = make_entry(calendar=True)
+    with patch.object(PGEApi, "fetch", return_value=[ACTIVE, PLANNED]):
+        await hass.config_entries.async_add(entry)
+        await hass.async_block_till_done()
+        assert entry.state == config_entries.ConfigEntryState.LOADED
+        await hass.data[DOMAIN][entry.entry_id].async_refresh()
+        assert await get_local_events(hass) == [
+            "PGE Wyłączenie: Awaria",
+            "PGE Wyłączenie: Planowane",
+        ]
+    await hass.config_entries.async_unload(calendar.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_two_addresses_before_local_calendar(hass):
+    """An early PGE setup must not require a reload or another PGE request."""
+    entry1 = make_entry(calendar=True, city_sym="123")
+    entry2 = make_entry(calendar=True, city_sym="789")
+    with patch.object(PGEApi, "fetch", side_effect=[[ACTIVE], [PLANNED]]) as fetch:
+        await hass.config_entries.async_add(entry1)
+        await hass.config_entries.async_add(entry2)
+        await hass.async_block_till_done()
+        assert len(hass.states.async_all("sensor")) == 2
+        assert not hass.services.has_service("calendar", "create_event")
+        calendar = await setup_local_calendar(hass)
+        try:
+            assert await get_local_events(hass) == [
                 "PGE Wyłączenie: Awaria",
                 "PGE Wyłączenie: Planowane",
             ]
-        await hass.config_entries.async_unload(calendar.entry_id)
+            assert fetch.await_count == 2
+        finally:
+            await hass.config_entries.async_unload(calendar.entry_id)
 
 
 @pytest.mark.asyncio
@@ -329,6 +361,7 @@ async def test_two_windows_on_one_notice(hass):
         calendar_calls.append(call.data)
 
     hass.services.async_register("calendar", "create_event", create)
+    hass.states.async_set("calendar.local", "off")
     with (
         patch.object(PGEApi, "fetch", return_value=feed),
         patch.object(
@@ -440,3 +473,113 @@ async def test_api_timeout_is_reported_by_ha(hass):
         session.get.return_value.__aenter__.return_value.json.return_value = []
         await coord.async_refresh()
         assert state(hass).attributes["type"] == "none"
+
+
+@pytest.mark.asyncio
+async def test_live_calendar_entity_required(hass):
+    """The service may exist before the chosen calendar finishes loading."""
+    calls = []
+
+    async def create(call):
+        calls.append(call.data["summary"])
+
+    hass.services.async_register("calendar", "create_event", create)
+    entry = make_entry(calendar=True)
+    with patch.object(PGEApi, "fetch", return_value=[PLANNED]) as fetch:
+        await hass.config_entries.async_add(entry)
+        await hass.async_block_till_done()
+        assert not calls
+        hass.states.async_set("calendar.other", "off")
+        for value, attrs in [
+            ("unavailable", {}),
+            ("unknown", {}),
+            ("off", {"restored": True}),
+        ]:
+            hass.states.async_set("calendar.local", value, attrs)
+            await hass.async_block_till_done()
+            assert not calls
+        hass.states.async_set("calendar.local", "off")
+        await hass.async_block_till_done()
+        assert calls == ["PGE Wyłączenie: Planowane"]
+        fetch.assert_awaited_once()
+        hass.states.async_set("calendar.local", "on")
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["revoked", "cleared", "unloaded"])
+async def test_pending_work_is_cancelled(hass, reason):
+    calls = []
+
+    async def create(call):
+        calls.append(call.data)
+
+    hass.services.async_register("calendar", "create_event", create)
+    entry = make_entry(calendar=True)
+    with patch.object(PGEApi, "fetch", return_value=[PLANNED]) as fetch:
+        await hass.config_entries.async_add(entry)
+        await hass.async_block_till_done()
+        if reason == "unloaded":
+            await hass.config_entries.async_unload(entry.entry_id)
+        else:
+            fetch.return_value = (
+                [dict(PLANNED, revoked=True)] if reason == "revoked" else []
+            )
+            await hass.data[DOMAIN][entry.entry_id].async_refresh()
+        hass.states.async_set("calendar.local", "off")
+        await hass.async_block_till_done()
+        assert not calls
+
+
+@pytest.mark.asyncio
+async def test_retry_only_failed_event_without_api_request(hass):
+    attempts = []
+
+    async def create(call):
+        attempts.append(call.data["summary"])
+        if len(attempts) == 1:
+            raise HomeAssistantError("Temporary failure")
+
+    hass.states.async_set("calendar.local", "off")
+    hass.services.async_register("calendar", "create_event", create)
+    entry = make_entry(calendar=True)
+    with (
+        patch.object(PGEApi, "fetch", return_value=[ACTIVE, PLANNED]) as fetch,
+        patch(f"custom_components.{DOMAIN}.calendar_sync.async_call_later") as later,
+    ):
+        await hass.config_entries.async_add(entry)
+        await hass.async_block_till_done()
+        assert attempts == ["PGE Wyłączenie: Awaria", "PGE Wyłączenie: Planowane"]
+        _, delay, wake = later.call_args.args
+        assert delay == 30
+        wake(NOW)
+        await hass.async_block_till_done()
+        assert attempts[2:] == ["PGE Wyłączenie: Awaria"]
+        fetch.assert_awaited_once()
+        later.assert_called_once()
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert len(attempts) == 3
+
+
+@pytest.mark.asyncio
+async def test_service_late_and_refresh_racing_readiness(hass):
+    calls = []
+
+    async def create(call):
+        calls.append(call.data)
+
+    entry = make_entry(calendar=True)
+    hass.states.async_set("calendar.local", "off")
+    with patch.object(PGEApi, "fetch", return_value=[PLANNED]):
+        await hass.config_entries.async_add(entry)
+        await hass.async_block_till_done()
+        hass.services.async_register("calendar", "other", create)
+        await hass.async_block_till_done()
+        assert not calls
+        hass.services.async_register("calendar", "create_event", create)
+        await hass.data[DOMAIN][entry.entry_id].async_refresh()
+        await hass.async_block_till_done()
+        assert len(calls) == 1

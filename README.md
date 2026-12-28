@@ -1,7 +1,7 @@
 # PGE Dystrybucja Wyłączenia | PGE Dystrybucja Outages
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-blue.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-0.1.6b1-orange)
+![Version](https://img.shields.io/badge/version-0.1.6b2-orange)
 [![Issues](https://img.shields.io/github/issues/gregopl/PGE-Dystrybucja-Outages)](https://github.com/gregopl/PGE-Dystrybucja-Outages/issues)
 [![Stars](https://img.shields.io/github/stars/gregopl/PGE-Dystrybucja-Outages?style=social)](https://github.com/gregopl/PGE-Dystrybucja-Outages/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gregopl/PGE-Dystrybucja-Outages/blob/main/LICENSE)
@@ -11,9 +11,11 @@
 
 Niestandardowa integracja dla Home Assistant pobierająca planowane/aktywne przerwy w dostawie prądu dla wybranej **miejscowości + ulicy** z **PGE Dystrybucja**.
 
-### Wersja testowa 0.1.6b1
+### Wersja testowa 0.1.6b2
 
 Wersja do testów w HACS i Marketplace. Przed instalacją wykonaj kopię zapasową. Jeśli wypróbowujesz inną miejscowość, wybierz osobny kalendarz lokalny.
+
+**Poprawka w becie 2** — jeśli PGE pobierze dane podczas startu HA, zanim wybrany kalendarz będzie dostępny, integracja poczeka na jego uruchomienie. Następnie zapisze pobrane wydarzenia bez ręcznego przeładowywania wpisu. Po błędzie zapisu ponowi próbę po 30 sekundach, a w razie kolejnych niepowodzeń po 2 i 10 minutach. Wcześniej zapisane identyfikatory pozostają ważne.
 
 Gdy trwa wyłączenie, sensor pokazuje `0` godzin i atrybut `active: true`. W przeciwnym razie wskazuje najbliższe przyszłe wyłączenie. Wartość `0` może oznaczać też mniej niż godzinę do rozpoczęcia lub brak zdarzeń. Wtedy `active` ma wartość `false`, a `type` rozróżnia `planned`, `outage` i `none`.
 
@@ -60,9 +62,11 @@ Jeśli komunikat zawiera kilka przedziałów czasowych, każdy z nich otrzymuje 
 
 Custom integration for Home Assistant that fetches planned/active power outages for a selected **city + street** from **PGE Dystrybucja**.
 
-### Test release 0.1.6b1
+### Test release 0.1.6b2
 
 Back up Home Assistant before trying this pre-release through HACS or Marketplace. Use a separate local calendar for test locations.
+
+**Beta 2** — if PGE data arrives before the selected calendar is ready at startup, the integration waits for the calendar and writes the cached events automatically. Failed writes are retried after 30 seconds, then after 2 and 10 minutes if needed. The integration keeps previously saved event IDs.
 
 During an outage the sensor shows `0` hours and `active: true`. Otherwise it shows hours until the next outage. A value of `0` can also mean less than one hour until the next outage or an empty schedule. In both cases `active` is `false`. Check `type` for `planned`, `outage` or `none`.
 
