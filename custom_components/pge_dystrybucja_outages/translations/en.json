@@ -17,15 +17,15 @@
         }
       },
       "street": {
-        "title": "Provide street",
-        "description": "Enter your street name.",
+        "title": "Street (optional)",
+        "description": "Enter a street name. For an address without a street or to monitor the entire town, leave this field empty and continue.",
         "data": {
           "street": "Street"
         }
       },
       "pick_street_small": {
         "title": "Select street or skip",
-        "description": "We found a short list of streets. Pick one or choose Skip to monitor the whole city.",
+        "description": "Choose a street or select Skip for an address without a street or to monitor the entire town.",
         "data": {
           "street_sym": "Streets",
           "skip": "Skip"
@@ -39,10 +39,18 @@
         }
       },
       "calendar": {
-        "title": "Select calendar",
-        "description": "Choose a calendar to receive outage events.",
+        "title": "House number and calendar",
+        "description": "Enter one number, such as 20, 15A or 4/1. If you skipped the street, the number applies to addresses without a street. Leave it empty to disable filtering. General notices without house numbers are still shown.",
         "data": {
-          "calendar_entity": "Calendar entity"
+          "calendar_entity": "Calendar entity",
+          "house_number": "House number (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change house number",
+        "description": "Enter one number, such as 20, 15A or 4/1. If you skipped the street, the number applies to addresses without a street. Leave it empty to disable filtering. General notices without house numbers are still shown. Existing calendar events will be kept.",
+        "data": {
+          "house_number": "House number (optional)"
         }
       }
     },
@@ -53,7 +61,13 @@
       "street_not_found": "Street not found",
       "calendar_required": "Calendar is required",
       "cannot_connect": "Cannot connect to PGE/Falcon API. Check network and try again.",
-      "unknown": "Unknown error"
+      "unknown": "Unknown error",
+      "invalid_house_number": "Enter a single house number such as 20, 15A or 4/1, or leave this field empty."
+    },
+    "abort": {
+      "already_configured": "This address is already configured.",
+      "reconfigure_successful": "House number settings saved.",
+      "already_in_progress": "This address is already being configured."
     }
   },
   "options": {

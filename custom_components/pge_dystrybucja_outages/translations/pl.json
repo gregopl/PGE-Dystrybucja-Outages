@@ -17,15 +17,15 @@
         }
       },
       "street": {
-        "title": "Podaj ulicę",
-        "description": "Wpisz nazwę ulicy.",
+        "title": "Ulica (opcjonalnie)",
+        "description": "Wpisz nazwę ulicy. Jeśli adres nie ma ulicy lub chcesz monitorować całą miejscowość, pozostaw pole puste i przejdź dalej.",
         "data": {
           "street": "Ulica"
         }
       },
       "pick_street_small": {
         "title": "Wybierz ulicę lub pomiń",
-        "description": "Znaleźliśmy krótką listę ulic. Wybierz jedną lub kliknij Pomiń, aby monitorować całą miejscowość.",
+        "description": "Wybierz ulicę lub wybierz Pomiń, jeśli adres nie ma ulicy lub chcesz monitorować całą miejscowość.",
         "data": {
           "street_sym": "Ulice",
           "skip": "Pomiń"
@@ -39,10 +39,18 @@
         }
       },
       "calendar": {
-        "title": "Wybierz kalendarz",
-        "description": "Wybierz kalendarz, do którego będą dodawane zdarzenia o wyłączeniach.",
+        "title": "Numer domu i kalendarz",
+        "description": "Podaj jeden numer, np. 20, 15A lub 4/1. Jeśli pominięto ulicę, numer dotyczy adresu bez ulicy. Puste pole wyłącza filtr. Komunikaty ogólne bez listy numerów nadal będą widoczne.",
         "data": {
-          "calendar_entity": "Encja kalendarza"
+          "calendar_entity": "Encja kalendarza",
+          "house_number": "Numer domu (opcjonalnie)"
+        }
+      },
+      "reconfigure": {
+        "title": "Zmień numer domu",
+        "description": "Podaj jeden numer, np. 20, 15A lub 4/1. Jeśli pominięto ulicę, numer dotyczy adresu bez ulicy. Puste pole wyłącza filtr. Komunikaty ogólne bez listy numerów nadal będą widoczne. Wcześniejsze wydarzenia pozostaną w kalendarzu.",
+        "data": {
+          "house_number": "Numer domu (opcjonalnie)"
         }
       }
     },
@@ -53,7 +61,13 @@
       "street_not_found": "Nie znaleziono ulicy",
       "calendar_required": "Wymagany wybór kalendarza",
       "cannot_connect": "Brak połączenia z API PGE/Falcon. Sprawdź sieć i spróbuj ponownie.",
-      "unknown": "Nieoczekiwany błąd"
+      "unknown": "Nieoczekiwany błąd",
+      "invalid_house_number": "Podaj jeden numer domu, np. 20, 15A lub 4/1, albo pozostaw pole puste."
+    },
+    "abort": {
+      "already_configured": "Ten adres jest już skonfigurowany.",
+      "reconfigure_successful": "Zapisano ustawienia numeru domu.",
+      "already_in_progress": "Konfiguracja tego adresu już trwa."
     }
   },
   "options": {

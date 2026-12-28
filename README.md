@@ -1,7 +1,7 @@
 # PGE Dystrybucja Wyłączenia | PGE Dystrybucja Outages
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-blue.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-0.1.6-green)
+![Version](https://img.shields.io/badge/version-0.2.0b1-orange)
 [![Issues](https://img.shields.io/github/issues/gregopl/PGE-Dystrybucja-Outages)](https://github.com/gregopl/PGE-Dystrybucja-Outages/issues)
 [![Stars](https://img.shields.io/github/stars/gregopl/PGE-Dystrybucja-Outages?style=social)](https://github.com/gregopl/PGE-Dystrybucja-Outages/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gregopl/PGE-Dystrybucja-Outages/blob/main/LICENSE)
@@ -11,11 +11,24 @@
 
 Integracja dla Home Assistanta pobiera z PGE Dystrybucja informacje o awariach i planowanych wyłączeniach. Możesz monitorować wiele lokalizacji. Każda ma osobny sensor i może korzystać ze wspólnego kalendarza lokalnego.
 
-### Aktualizacja do [0.1.6](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.1.6)
+### Wersja testowa [0.2.0b1](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.2.0b1)
 
 Zainstaluj aktualizację i **uruchom ponownie Home Assistant**. Samo przeładowanie wpisu nie wczyta nowego kodu. Zachowaj skonfigurowane adresy i kalendarz.
 
-Wersja 0.1.6 poprawia pobieranie danych z PGE, pokazuje trwające wyłączenia i czeka na gotowość kalendarza przy starcie HA.
+Dotychczasowe adresy działają bez filtra numeru domu. Aby dodać numer, otwórz menu **⋮** przy wpisie integracji i wybierz **Skonfiguruj ponownie**. Wyczyszczenie pola przywraca poprzedni zakres. Identyfikator encji i wcześniejsze wydarzenia w kalendarzu pozostają bez zmian.
+
+### Jak działa numer domu
+
+| Ulica | Numer domu | Zakres |
+|---|---|---|
+| pominięta | pusty | Cała miejscowość |
+| pominięta | `20` | Dom 20 z adresem bez nazwy ulicy |
+| Lipowa | pusty | Cała ul. Lipowa |
+| Lipowa | `20` | Dom 20 przy ul. Lipowej |
+
+Filtr działa lokalnie w HA i obejmuje sensor oraz nowe wpisy w kalendarzu. Do PGE trafiają tylko kody miejscowości i ewentualnie ulicy. Numery `15 A` i `15a` są równoważne. Numery `15`, `15A` i `15/1` są odrębne. W prostych zakresach, np. `1–23`, integracja sprawdza część liczbową.
+
+PGE czasem publikuje komunikaty ogólne bez wykazu domów. Takie ostrzeżenia nadal się pojawią. Opisy słowne, nietypowe zakresy i numery działek mogą być niejednoznaczne. Jeśli zależy Ci na wszystkich komunikatach z okolicy, pozostaw pole numeru puste.
 
 ### Jak odczytać sensor
 
@@ -49,8 +62,8 @@ Wymagany jest Home Assistant 2025.6.0 lub nowszy. Wybierz jedną metodę instala
 
 1. Uruchom ponownie Home Assistant i przygotuj kalendarz lokalny.
 2. W **Ustawienia → Urządzenia i usługi → Dodaj integrację** wyszukaj **PGE Dystrybucja**.
-3. Wpisz miejscowość i wybierz ulicę, jeśli kreator o nią poprosi. Przy pustej liście ulic kreator przechodzi od razu do wyboru kalendarza. Przy maksymalnie pięciu ulicach możesz wybrać **Pomiń**.
-4. Wybierz encję kalendarza lokalnego. Każdą kombinację miejscowości i ulicy możesz skonfigurować raz.
+3. Wpisz miejscowość i wybierz ulicę. Jeśli adres nie ma ulicy, wybierz **Pomiń** lub pozostaw pole ulicy puste. Przy braku ulic kreator sam przejdzie dalej.
+4. Opcjonalnie wpisz jeden numer domu i wybierz encję kalendarza lokalnego. Możesz dodać różne numery na tej samej ulicy. Jeśli kilka wpisów obejmuje to samo wyłączenie i korzysta ze wspólnego kalendarza, każdy może dodać własne wydarzenie.
 
 ### Uwagi
 - Nieoficjalna integracja. Wykorzystuje publiczne API używane przez strony internetowe PGE: `https://pgedystrybucja.pl/wylaczenia/planowane-wylaczenia` i `https://pgedystrybucja.pl/wylaczenia/aktualne-przerwy-w-dostawie-energii` (API URLs: `falcon.gkpge.pl`, `power-outage.gkpge.pl`)
@@ -62,11 +75,24 @@ Wymagany jest Home Assistant 2025.6.0 lub nowszy. Wybierz jedną metodę instala
 
 This Home Assistant integration retrieves unplanned and scheduled power outages from PGE Dystrybucja. Each location has its own sensor. Multiple locations can share one local calendar.
 
-### Upgrading to [0.1.6](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.1.6)
+### Test release [0.2.0b1](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.2.0b1)
 
 Install the update and **restart Home Assistant**. Reloading an entry alone will not load the new code. Keep your existing locations and calendar.
 
-Version 0.1.6 improves data retrieval, shows outages in progress and waits for the calendar to become available during startup.
+Existing locations keep their original coverage. To add a house number, open the **⋮** menu on the integration entry and choose **Reconfigure**. Clear the field to restore the previous coverage. The entity ID and existing calendar events stay unchanged.
+
+### How house numbers work
+
+| Street | House number | Coverage |
+|---|---|---|
+| Skipped | Empty | Entire town |
+| Skipped | `20` | House 20 with no named street |
+| Lipowa | Empty | All of Lipowa Street |
+| Lipowa | `20` | House 20 on Lipowa Street |
+
+Home Assistant applies the filter locally to the sensor and new calendar events. It sends only the town and optional street codes to PGE. The numbers `15 A` and `15a` are equivalent. The numbers `15`, `15A` and `15/1` are distinct. Simple ranges such as `1–23` use the numeric part.
+
+General notices without house lists are still shown. Free-form descriptions, unusual ranges and parcel references can be ambiguous. Leave the number empty to receive all notices for the area.
 
 ### Reading the sensor
 
@@ -100,8 +126,8 @@ Home Assistant 2025.6.0 or later is required. Choose one installation method.
 
 1. Restart Home Assistant and prepare a local calendar.
 2. Go to **Settings → Devices & services → Add integration** and search for **PGE Dystrybucja**.
-3. Enter the city and select a street if prompted. If PGE returns no streets, the wizard skips this step. For lists of up to five streets, you can select **Skip**.
-4. Select the local calendar entity. Each city and street combination can be added once.
+3. Enter the town and select a street. For an address without a named street, select **Skip** or leave the street field empty. If PGE returns no streets, the wizard skips this step.
+4. Optionally enter one house number and select the local calendar entity. You can add multiple houses on the same street. When multiple entries cover the same outage and share a calendar, each entry may add its own event.
 
 ### Credits / Notes
 - Unofficial integration. Uses public API used by the PGE’s websites: `https://pgedystrybucja.pl/wylaczenia/planowane-wylaczenia` and `https://pgedystrybucja.pl/wylaczenia/aktualne-przerwy-w-dostawie-energii` (API URLs: `falcon.gkpge.pl`, `power-outage.gkpge.pl`)

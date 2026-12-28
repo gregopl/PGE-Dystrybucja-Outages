@@ -10,11 +10,13 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import selector
 
+from .address import normalize_house_number
 from .const import (
     CONF_CALENDAR_ENTITY,
     CONF_CITY,
     CONF_CITY_LABEL,
     CONF_CITY_SYM,
+    CONF_HOUSE_NUMBER,
     CONF_SCAN_INTERVAL,
     CONF_STREET,
     CONF_STREET_LABEL,
@@ -28,26 +30,49 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 TIMEOUT = ClientTimeout(total=10, connect=5)
 
-OPTIONS_SCHEMA = vol.Schema({
-    vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): int,
-})
+OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): int,
+    }
+)
 
 SKIP_STREET_TOKEN = "__SKIP__"
 SKIP_LABEL_BILINGUAL = "Pomiń / Skip"
+
 
 def _strip_sym(label: str) -> str:
     pos = label.rfind(" [")
     return label[:pos] if pos != -1 and label.endswith("]") else label
 
+
+def _address_id(city: str, street: str | None, house: str) -> str:
+    key = f"{city}_{street or 'ALL'}"
+    return f"{key}_{house}" if house else key
+
+
+def _address_title(city: str, street: str | None, house: str) -> str:
+    location = ", ".join(filter(None, (city, street)))
+    return f"{location} {house}".strip()
+
+
+def _valid_streets(data: list) -> list[dict]:
+    """Discard blank placeholders so an address without a street stays selectable."""
+    return [
+        row
+        for row in data
+        if isinstance(row, dict) and row.get("name") and row.get("symUl") is not None
+    ]
+
+
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self):
         self._city_sym: str | None = None
         self._street_sym: str | None = None
         self._city_label: str | None = None
         self._street_label: str | None = None
-        self._calendar_entity: str | None = None
         self._cand_cities: list[tuple[str, str]] = []  # (label, sym)
         self._cand_streets: list[tuple[str, str]] = []  # (label, sym)
         self._small_street_list: list[tuple[str, str]] | None = None  # for <=5 streets
@@ -73,7 +98,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         try:
             data = await self._get_json(f"{FALCON_BASE}/street", {"citySym": city_sym, "name": ""})
             if isinstance(data, list):
-                return data
+                return _valid_streets(data)
         except (TimeoutError, ClientError, ValueError) as err:
             _LOGGER.debug("Could not retrieve the street list: %s", type(err).__name__)
         return None
@@ -168,7 +193,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if street:
                 try:
                     data = await self._get_json(f"{FALCON_BASE}/street", {"citySym": self._city_sym, "name": street})
-                    if isinstance(data, list) and data:
+                    data = _valid_streets(data) if isinstance(data, list) else []
+                    if data:
                         if len(data) == 1:
                             s = data[0]
                             self._street_sym = str(s.get("symUl"))
@@ -187,9 +213,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     _LOGGER.exception("Unexpected error during street lookup")
                     errors["base"] = "unknown"
             else:
-                errors[CONF_STREET] = "street_required"
+                self._street_sym = None
+                self._street_label = ""
+                return await self.async_step_calendar()
 
-        schema = vol.Schema({vol.Required(CONF_STREET): str})
+        schema = vol.Schema({vol.Optional(CONF_STREET): str})
         return self.async_show_form(step_id="street", data_schema=schema, errors=errors)
 
     async def async_step_pick_street(self, user_input=None):
@@ -206,30 +234,83 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             cal = user_input.get(CONF_CALENDAR_ENTITY)
-            if cal:
-                unique_id = f"{self._city_sym}_{self._street_sym or 'ALL'}"
+            if not cal:
+                errors[CONF_CALENDAR_ENTITY] = "calendar_required"
+            try:
+                house = normalize_house_number(user_input.get(CONF_HOUSE_NUMBER, ""))
+            except ValueError:
+                errors[CONF_HOUSE_NUMBER] = "invalid_house_number"
+            if not errors:
+                unique_id = _address_id(self._city_sym, self._street_sym, house)
                 await self.async_set_unique_id(unique_id)
                 self._abort_if_unique_id_configured()
 
                 data = {
                     CONF_CITY_SYM: self._city_sym,
                     CONF_STREET_SYM: self._street_sym,
+                    CONF_HOUSE_NUMBER: house,
                     CONF_CALENDAR_ENTITY: cal,
                     CONF_CITY_LABEL: self._city_label or "",
                     CONF_STREET_LABEL: self._street_label or "",
                 }
-                title = f"{self._city_label}{(', ' + self._street_label) if self._street_label else ''}".strip()
+                title = _address_title(self._city_label, self._street_label, house)
                 return self.async_create_entry(title=title, data=data)
-            else:
-                errors[CONF_CALENDAR_ENTITY] = "calendar_required"
 
-        schema = vol.Schema({vol.Required(CONF_CALENDAR_ENTITY): selector({"entity": {"domain": "calendar"}})})
-        return self.async_show_form(step_id="calendar", data_schema=schema, errors=errors)
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_HOUSE_NUMBER): str,
+                vol.Required(CONF_CALENDAR_ENTITY): selector(
+                    {"entity": {"domain": "calendar"}}
+                ),
+            }
+        )
+        if user_input:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        return self.async_show_form(
+            step_id="calendar", data_schema=schema, errors=errors
+        )
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Change or clear the number while keeping the sensor and calendar history."""
+        entry = self._get_reconfigure_entry()
+        data = entry.data
+        errors = {}
+        if user_input is not None:
+            try:
+                house = normalize_house_number(user_input.get(CONF_HOUSE_NUMBER, ""))
+            except ValueError:
+                errors[CONF_HOUSE_NUMBER] = "invalid_house_number"
+            else:
+                key = _address_id(data[CONF_CITY_SYM], data.get(CONF_STREET_SYM), house)
+                if key != entry.unique_id:
+                    await self.async_set_unique_id(key)
+                    self._abort_if_unique_id_configured()
+                city = data.get(CONF_CITY_LABEL) or data[CONF_CITY_SYM]
+                street = data.get(CONF_STREET_LABEL) or data.get(CONF_STREET_SYM)
+                title = entry.title
+                if title == _address_title(
+                    city, street, data.get(CONF_HOUSE_NUMBER, "")
+                ):
+                    title = _address_title(city, street, house)
+                return self.async_update_reload_and_abort(
+                    entry,
+                    unique_id=key,
+                    title=title,
+                    data_updates={CONF_HOUSE_NUMBER: house},
+                    reload_even_if_entry_is_unchanged=False,
+                )
+        schema = vol.Schema({vol.Optional(CONF_HOUSE_NUMBER): str})
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or data),
+            errors=errors,
+        )
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
         return OptionsFlowHandler(config_entry)
+
 
 class OptionsFlowHandler(config_entries.OptionsFlow):
     def __init__(self, config_entry):

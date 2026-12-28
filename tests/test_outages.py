@@ -389,7 +389,11 @@ async def test_two_windows_on_one_notice(hass):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("streets", "expected"),
-    [([], "calendar"), ([{"name": "ul. Testowa", "symUl": "01"}], "pick_street_small")],
+    [
+        ([], "calendar"),
+        ([{"name": None, "symUl": None}], "calendar"),
+        ([{"name": "ul. Testowa", "symUl": "01"}], "pick_street_small"),
+    ],
 )
 async def test_city_without_streets_or_with_short_list(hass, streets, expected):
     city = {
@@ -405,7 +409,7 @@ async def test_city_without_streets_or_with_short_list(hass, streets, expected):
             DOMAIN, context={"source": "user"}, data={"city": "Test"}
         )
         assert result["step_id"] == expected
-        if streets:
+        if expected == "pick_street_small":
             result = await hass.config_entries.flow.async_configure(
                 result["flow_id"], {"street_sym": "__SKIP__"}
             )
@@ -583,3 +587,179 @@ async def test_service_late_and_refresh_racing_readiness(hass):
         await hass.data[DOMAIN][entry.entry_id].async_refresh()
         await hass.async_block_till_done()
         assert len(calls) == 1
+
+
+TEST_CITY = {
+    "citySym": "123",
+    "voivodeshipName": "Test",
+    "countyName": "Test",
+    "cityName": "Test",
+}
+TEST_STREETS = [{"name": f"ul. Testowa {i}", "symUl": str(i)} for i in range(6)]
+
+
+def addressed(outage, street, numbers):
+    return dict(
+        outage,
+        addresses=[
+            {
+                "teryt": {"citySym": "123", "streetSymUl": street},
+                "numbers": numbers,
+            }
+        ],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "streets", [TEST_STREETS, TimeoutError(), aiohttp.ClientError()]
+)
+async def test_optional_street_after_long_list_or_lookup_error(hass, streets):
+    """Issue #11: no street search should be required, even if Falcon failed."""
+    flow = hass.config_entries.flow
+    with (
+        patch.object(
+            config_flow.ConfigFlow, "_get_json", side_effect=[[TEST_CITY], streets]
+        ) as lookup,
+        patch.object(
+            PGEApi,
+            "fetch",
+            return_value=[
+                addressed(ACTIVE, "1", "20"),
+                addressed(PLANNED, None, "20, 21"),
+            ],
+        ) as fetch,
+        patch.object(dt_util, "utcnow", return_value=NOW),
+        patch(f"{SENSOR}.async_track_point_in_utc_time"),
+    ):
+        result = await flow.async_init(
+            DOMAIN, context={"source": "user"}, data={"city": "Test"}
+        )
+        assert result["step_id"] == "street"
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "calendar"
+        result = await flow.async_configure(
+            result["flow_id"],
+            {"house_number": "20", "calendar_entity": "calendar.local"},
+        )
+        await hass.async_block_till_done()
+        assert result["result"].unique_id == "123_ALL_20"
+        assert result["title"].endswith("Test 20")
+        assert lookup.await_count == 2
+        fetch.assert_awaited_once_with(city_sym="123", street_sym=None)
+        assert state(hass).attributes["type"] == "planned"
+
+
+async def add_house(hass, house):
+    flow = hass.config_entries.flow
+    with patch.object(
+        config_flow.ConfigFlow,
+        "_get_json",
+        side_effect=[[TEST_CITY], [TEST_STREETS[1]]],
+    ):
+        result = await flow.async_init(
+            DOMAIN, context={"source": "user"}, data={"city": "Test"}
+        )
+        result = await flow.async_configure(result["flow_id"], {"street_sym": "1"})
+        result = await flow.async_configure(
+            result["flow_id"],
+            {"house_number": house, "calendar_entity": "calendar.local"},
+        )
+        await hass.async_block_till_done()
+        return result
+
+
+async def change_house(hass, entry, house):
+    flow = hass.config_entries.flow
+    result = await flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    assert result["step_id"] == "reconfigure"
+    result = await flow.async_configure(
+        result["flow_id"], {"house_number": house} if house else {}
+    )
+    await hass.async_block_till_done()
+    return result
+
+
+@pytest.mark.asyncio
+async def test_filter_in_sensor_and_calendar(hass):
+    calendar = await setup_local_calendar(hass)
+    with (
+        patch.object(
+            PGEApi,
+            "fetch",
+            return_value=[
+                addressed(ACTIVE, "1", "15, 151"),
+                addressed(PLANNED, "1", "15 A, 3/2"),
+            ],
+        ) as fetch,
+        patch.object(dt_util, "utcnow", return_value=NOW),
+        patch(f"{SENSOR}.async_track_point_in_utc_time"),
+    ):
+        bad = await add_house(hass, "1, 2")
+        assert bad["errors"] == {"house_number": "invalid_house_number"}
+        hass.config_entries.flow.async_abort(bad["flow_id"])
+        missing = (await add_house(hass, "1"))["result"]
+        assert state(hass).attributes["type"] == "none"
+        assert await get_local_events(hass) == []
+        matched = (await add_house(hass, " 15 a "))["result"]
+        assert matched.unique_id == "123_1_15A"
+        assert await get_local_events(hass) == ["PGE Wyłączenie: Planowane"]
+        assert (await add_house(hass, "15A"))["reason"] == "already_configured"
+        assert (await change_house(hass, missing, "15a"))[
+            "reason"
+        ] == "already_configured"
+        assert missing.unique_id == "123_1_1"
+        assert len(hass.states.async_all("sensor")) == 2
+        sensors = {
+            s.name.split()[-1]: s.attributes["type"]
+            for s in hass.states.async_all("sensor")
+        }
+        assert sensors == {"1": "none", "15A": "planned"}
+        assert fetch.await_count == 2
+        for call in fetch.await_args_list:
+            assert call.kwargs == {"city_sym": "123", "street_sym": "1"}
+        # Reconfiguring the same entry adds newly included events only.
+        assert (await change_house(hass, matched, "15"))[
+            "reason"
+        ] == "reconfigure_successful"
+        assert (await change_house(hass, matched, "15A"))[
+            "reason"
+        ] == "reconfigure_successful"
+        assert await get_local_events(hass) == [
+            "PGE Wyłączenie: Awaria",
+            "PGE Wyłączenie: Planowane",
+        ]
+    await hass.config_entries.async_unload(calendar.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_existing_entry_keeps_its_sensor_when_changing_filter(hass):
+    """Upgrade an existing pre-0.2 entry, enable a filter and clear it again."""
+    entry = make_entry()
+    with (
+        patch.object(PGEApi, "fetch", return_value=[addressed(ACTIVE, "456", "22")]),
+        patch.object(dt_util, "utcnow", return_value=NOW),
+        patch(f"{SENSOR}.async_track_point_in_utc_time"),
+    ):
+        await hass.config_entries.async_add(entry)
+        await hass.async_block_till_done()
+        original = state(hass).entity_id
+        assert state(hass).attributes["active"]
+        bad = await change_house(hass, entry, "invalid")
+        assert bad["errors"] == {"house_number": "invalid_house_number"}
+        hass.config_entries.flow.async_abort(bad["flow_id"])
+        assert (await change_house(hass, entry, "2"))[
+            "reason"
+        ] == "reconfigure_successful"
+        assert entry.unique_id == "123_456_2"
+        assert entry.title == "Test"  # Keep a custom title.
+        assert state(hass).entity_id == original
+        assert state(hass).attributes["type"] == "none"
+        assert (await change_house(hass, entry, ""))[
+            "reason"
+        ] == "reconfigure_successful"
+        assert entry.unique_id == "123_456"
+        assert state(hass).entity_id == original
+        assert state(hass).attributes["active"]

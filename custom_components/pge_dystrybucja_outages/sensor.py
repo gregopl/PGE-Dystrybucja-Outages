@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_CITY_LABEL,
     CONF_CITY_SYM,
+    CONF_HOUSE_NUMBER,
     CONF_STREET_LABEL,
     CONF_STREET_SYM,
     DOMAIN,
@@ -32,6 +33,8 @@ async def async_setup_entry(
         entry.data.get(CONF_STREET_LABEL) or entry.data.get(CONF_STREET_SYM) or ""
     )
     location = ", ".join(filter(None, (city_label, street_label)))
+    if house := entry.data.get(CONF_HOUSE_NUMBER):
+        location = f"{location} {house}"
     suffix = f" – {location}" if location else ""
     async_add_entities([PGEOutageNextHoursSensor(coord, entry, suffix)])
 
@@ -51,7 +54,14 @@ class PGEOutageNextHoursSensor(CoordinatorEntity[PGEOutageCoordinator], SensorEn
             (entry.data.get(CONF_STREET_LABEL) or "").replace(" ", "_").lower()
         )
         self._attr_name = f"Wyłączenia PGE Dystrybucja{name_suffix}"
-        self._attr_unique_id = f"pgedystrybucja_next_hours_{city_sym}_{street_sym}_{city_label}_{street_label}"
+        # A filter can change. Keep pre-0.2 registry IDs and give each new
+        # address its own stable ID, including multiple houses on one street.
+        key = (
+            entry.entry_id
+            if entry.minor_version >= 2
+            else (f"{city_sym}_{street_sym}_{city_label}_{street_label}")
+        )
+        self._attr_unique_id = f"pgedystrybucja_next_hours_{key}"
         self._cancel_timer: Callable[[], None] | None = None
 
     async def async_added_to_hass(self) -> None:

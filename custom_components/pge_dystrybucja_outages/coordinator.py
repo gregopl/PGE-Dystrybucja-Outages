@@ -16,6 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .address import matches_address
 from .api import PGEApi
 from .calendar_sync import CalendarSync
 from .const import (
@@ -23,6 +24,8 @@ from .const import (
     ATTR_MATCHED,
     CONF_CALENDAR_ENTITY,
     CONF_CITY_SYM,
+    CONF_HOUSE_NUMBER,
+    CONF_STREET_LABEL,
     CONF_STREET_SYM,
     DOMAIN,
 )
@@ -97,18 +100,28 @@ class PGEOutageCoordinator(DataUpdateCoordinator[dict]):
         )
 
     async def _async_update_data(self) -> dict:
+        city = self.entry.data[CONF_CITY_SYM]
+        street = self.entry.data.get(CONF_STREET_SYM)
+        house = self.entry.data.get(CONF_HOUSE_NUMBER)
         try:
-            items = await self.api.fetch(
-                city_sym=self.entry.data.get(CONF_CITY_SYM),
-                street_sym=self.entry.data.get(CONF_STREET_SYM),
-            )
+            items = await self.api.fetch(city_sym=city, street_sym=street)
         except TimeoutError as err:
             raise UpdateFailed("PGE API timeout (TimeoutError)") from err
         except (ClientError, ValueError) as err:
             raise UpdateFailed(f"PGE API {type(err).__name__}: {err}") from err
 
         matched = [
-            it for it in items if not it.get("revoked") and not it.get("deleted")
+            it
+            for it in items
+            if not it.get("revoked")
+            and not it.get("deleted")
+            and matches_address(
+                it,
+                city,
+                street,
+                house,
+                street_label=self.entry.data.get(CONF_STREET_LABEL),
+            )
         ]
         outages = [window for item in matched for window in _intervals(item)]
 
