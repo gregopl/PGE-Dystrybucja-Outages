@@ -1,8 +1,12 @@
-
 from __future__ import annotations
 
 DOMAIN = "pge_dystrybucja_outages"
 PLATFORMS = ["sensor"]
+VERSION = "0.1.6b1"
+DEFAULT_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "User-Agent": f"HA-PGEDystrybucjaOutages/{VERSION}",
+}
 
 DEFAULT_SCAN_INTERVAL = 120  # minutes
 

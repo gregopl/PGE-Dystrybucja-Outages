@@ -1,64 +1,96 @@
+"""Fetch outages and add new events to the configured calendar."""
 
 from __future__ import annotations
-import logging
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
-from typing import Any, Dict, List
 
-from homeassistant.core import HomeAssistant
+import logging
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
+from .api import PGEApi
 from .const import (
-    DOMAIN,
+    ATTR_ITEMS,
+    ATTR_MATCHED,
+    CONF_CALENDAR_ENTITY,
     CONF_CITY_SYM,
     CONF_STREET_SYM,
-    CONF_CALENDAR_ENTITY,
-    ATTR_MATCHED,
-    STORAGE_VERSION,
+    DOMAIN,
     STORAGE_KEY,
+    STORAGE_VERSION,
 )
-from .api import PGEApi
 
 _LOGGER = logging.getLogger(__name__)
-
-# PGE zwraca czas lokalny (Polska) bez oznaczenia strefy w polach startAt/stopAt
 PGE_TZ = ZoneInfo("Europe/Warsaw")
 
-@dataclass
-class Outage:
-    id: str
-    city: str | None
-    street: str | None
-    start: datetime | None
-    end: datetime | None
-    status: str | None
-    updated_at: datetime | None
-    raw: Dict[str, Any]
 
-def _parse_dt_aware(x: str | None) -> datetime | None:
-    if not x:
+def _parse_dt_aware(value: str | None) -> datetime | None:
+    """PGE reports local Polish time unless it supplies an explicit offset."""
+    if not isinstance(value, str):
         return None
     try:
-        dt = datetime.fromisoformat(x.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            # gola data z PGE to czas lokalny Europe/Warsaw, nie UTC
-            dt = dt.replace(tzinfo=PGE_TZ)
-        return dt
-    except Exception:
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
-            try:
-                return datetime.strptime(x, fmt).replace(tzinfo=PGE_TZ)
-            except Exception:
-                continue
-    return None
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=PGE_TZ)
+
+
+@dataclass(frozen=True)
+class Outage:
+    raw: dict[str, Any]
+    start: datetime
+    end: datetime | None
+    split: bool = False
+
+    def active(self, now: datetime) -> bool:
+        return self.end is not None and self.start <= now < self.end
+
+
+def _intervals(item: dict[str, Any]) -> Iterator[Outage]:
+    """Some PGE notices contain separate windows with power restored in between."""
+    ranges = item.get("dateRanges")
+    if not isinstance(ranges, list) or not ranges:
+        ranges = [item]
+    for window in ranges:
+        if not isinstance(window, dict):
+            continue
+        start = _parse_dt_aware(window.get("startAt"))
+        end = _parse_dt_aware(window.get("stopAt"))
+        if start is None or (end is not None and end.timestamp() <= start.timestamp()):
+            continue
+        raw = {**item, "startAt": window["startAt"], "stopAt": window.get("stopAt")}
+        yield Outage(raw, start, end, split=len(ranges) > 1)
+
+
+def current_or_next(outages: list[Outage], now: datetime) -> Outage | None:
+    """Prefer a current outage over the next scheduled one. End is exclusive."""
+    return min(
+        (o for o in outages if o.active(now) or o.start > now),
+        key=lambda o: o.start.timestamp(),
+        default=None,
+    )
+
 
 class PGEOutageCoordinator(DataUpdateCoordinator[dict]):
-    def __init__(self, hass: HomeAssistant, *, entry: ConfigEntry, scan_interval: timedelta):
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=scan_interval)
+    def __init__(
+        self, hass: HomeAssistant, *, entry: ConfigEntry, scan_interval: timedelta
+    ):
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=scan_interval,
+        )
         self.entry = entry
         self.api = PGEApi(async_get_clientsession(hass))
         self._store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{entry.entry_id}")
@@ -66,94 +98,79 @@ class PGEOutageCoordinator(DataUpdateCoordinator[dict]):
         self._calendar_entity = entry.data.get(CONF_CALENDAR_ENTITY)
 
     async def _async_update_data(self) -> dict:
-        if not self._pushed_ids:
-            data = await self._store.async_load()
-            if data and isinstance(data, dict):
-                self._pushed_ids = set(data.get("ids", []))
+        try:
+            items = await self.api.fetch(
+                city_sym=self.entry.data.get(CONF_CITY_SYM),
+                street_sym=self.entry.data.get(CONF_STREET_SYM),
+            )
+        except TimeoutError as err:
+            raise UpdateFailed("PGE API timeout (TimeoutError)") from err
+        except (ClientError, ValueError) as err:
+            raise UpdateFailed(f"PGE API {type(err).__name__}: {err}") from err
 
-        city_sym = self.entry.data.get(CONF_CITY_SYM)
-        street_sym = self.entry.data.get(CONF_STREET_SYM)
+        matched = [
+            it for it in items if not it.get("revoked") and not it.get("deleted")
+        ]
+        outages = [window for item in matched for window in _intervals(item)]
 
-        raw = await self.api.fetch(city_sym=city_sym, street_sym=street_sym)
-        items = raw.get("items") or raw.get("content") or raw
-
-        outages: List[Outage] = []
-        raw_matched: List[Dict[str, Any]] = []
-
-        if isinstance(items, list):
-            for it in items:
-                if it.get("revoked") is True or it.get("deleted") is True:
-                    continue
-                start_raw = it.get("startAt")
-                end_raw = it.get("stopAt")
-
-                outages.append(
-                    Outage(
-                        id=str(it.get("id") or it.get("uuid") or ""),
-                        city=it.get("cityName"),
-                        street=it.get("streetName"),
-                        start=_parse_dt_aware(start_raw),
-                        end=_parse_dt_aware(end_raw),
-                        status=str(it.get("type")) if it.get("type") is not None else None,
-                        updated_at=_parse_dt_aware(it.get("confirmedAt")),
-                        raw=it,
-                    )
-                )
-                raw_matched.append(it)
-
-        # Calendar push (best-effort, dedupe by outage id)
         if self._calendar_entity:
-            for it in raw_matched:
-                if it.get("revoked") is True or it.get("deleted") is True:
-                    continue
-                start = _parse_dt_aware(it.get("startAt"))
-                end = _parse_dt_aware(it.get("stopAt"))
-                if not start or not end:
-                    continue
-                oid = str(it.get("id") or it.get("uuid") or "")
-                if not oid or oid in self._pushed_ids:
-                    continue
-                try:
-                    t = it.get("type")
-                    if t == 2:
-                        summary = "PGE Wyłączenie: Planowane"
-                    elif t == 1:
-                        summary = "PGE Wyłączenie: Awaria"
-                    else:
-                        summary = "PGE Wyłączenie: Planowane"
-                    description = it.get("description") or ""
-                    city = it.get("cityName") or ""
-                    street = it.get("streetName") or ""
-                    location = ", ".join([p for p in [city, street] if p])
+            await self._async_add_events(outages)
 
-                    svc_data = {
-                        "entity_id": self._calendar_entity,
-                        "summary": summary,
-                        "description": description,
-                        "start_date_time": start.isoformat(),
-                        "end_date_time": end.isoformat(),
-                    }
-                    if location:
-                        svc_data["location"] = location
-
-                    await self.hass.services.async_call("calendar", "create_event", svc_data, blocking=False)
-                    self._pushed_ids.add(oid)
-                except Exception as err:
-                    _LOGGER.warning("Failed to create calendar event for %s: %s", oid, err)
-
-            await self._store.async_save({"ids": list(self._pushed_ids)})
-
-        now = datetime.now(timezone.utc)
-        upcoming = sorted([o for o in outages if o.start and o.start >= now], key=lambda o: o.start)
-        next_planned = upcoming[0] if upcoming else None
-
+        now = dt_util.utcnow()
+        selected = current_or_next(outages, now)
         return {
             "updated_at": now.isoformat(),
-            "matched": raw_matched,
-            "items": [o.raw for o in outages],
-            "next_start": next_planned.start.isoformat() if next_planned and next_planned.start else None,
-            "next_end": next_planned.end.isoformat() if next_planned and next_planned.end else None,
-            "next_city": next_planned.city if next_planned else None,
-            "next_street": next_planned.street if next_planned else None,
-            "count": len(raw_matched),
+            ATTR_MATCHED: matched,
+            ATTR_ITEMS: matched,
+            "outages": outages,
+            "next_start": selected.start.isoformat() if selected else None,
+            "next_end": selected.end.isoformat() if selected and selected.end else None,
+            "next_city": selected.raw.get("cityName") if selected else None,
+            "next_street": selected.raw.get("streetName") if selected else None,
+            "count": len(matched),
         }
+
+    async def _async_add_events(self, outages: list[Outage]) -> None:
+        if not self._pushed_ids:
+            data = await self._store.async_load()
+            if isinstance(data, dict):
+                self._pushed_ids = set(data.get("ids", []))
+
+        changed = False
+        for outage in outages:
+            it = outage.raw
+            oid = str(it.get("id") or it.get("uuid") or "")
+            if not outage.end or not oid or oid in self._pushed_ids:
+                continue
+            # Older versions stored the parent ID for the entire notice.
+            if outage.split:
+                oid = f"{oid}@{int(outage.start.timestamp())}"
+                if oid in self._pushed_ids:
+                    continue
+            summary = "Awaria" if it.get("type") == 1 else "Planowane"
+            svc_data = {
+                "entity_id": self._calendar_entity,
+                "summary": f"PGE Wyłączenie: {summary}",
+                "description": it.get("description") or "",
+                "start_date_time": outage.start.isoformat(),
+                "end_date_time": outage.end.isoformat(),
+            }
+            location = ", ".join(
+                filter(None, (it.get("cityName"), it.get("streetName")))
+            )
+            if location:
+                svc_data["location"] = location
+
+            try:
+                # A failed write must remain eligible for the next refresh.
+                await self.hass.services.async_call(
+                    "calendar", "create_event", svc_data, blocking=True
+                )
+            except Exception as err:  # noqa: BLE001 - calendar failures must not hide outages
+                _LOGGER.warning("Failed to create calendar event for %s: %s", oid, err)
+                continue
+            self._pushed_ids.add(oid)
+            changed = True
+
+        if changed:
+            await self._store.async_save({"ids": sorted(self._pushed_ids)})

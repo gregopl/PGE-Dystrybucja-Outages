@@ -1,7 +1,7 @@
 # PGE Dystrybucja Wyłączenia | PGE Dystrybucja Outages
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-blue.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-0.1.5-green)
+![Version](https://img.shields.io/badge/version-0.1.6b1-orange)
 [![Issues](https://img.shields.io/github/issues/gregopl/PGE-Dystrybucja-Outages)](https://github.com/gregopl/PGE-Dystrybucja-Outages/issues)
 [![Stars](https://img.shields.io/github/stars/gregopl/PGE-Dystrybucja-Outages?style=social)](https://github.com/gregopl/PGE-Dystrybucja-Outages/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gregopl/PGE-Dystrybucja-Outages/blob/main/LICENSE)
@@ -10,6 +10,16 @@
 ## 🇵🇱 PL (Polski)
 
 Niestandardowa integracja dla Home Assistant pobierająca planowane/aktywne przerwy w dostawie prądu dla wybranej **miejscowości + ulicy** z **PGE Dystrybucja**.
+
+### Wersja testowa 0.1.6b1
+
+Wersja do testów w HACS i Marketplace. Przed instalacją wykonaj kopię zapasową. Jeśli wypróbowujesz inną miejscowość, wybierz osobny kalendarz lokalny.
+
+Gdy trwa wyłączenie, sensor pokazuje `0` godzin i atrybut `active: true`. W przeciwnym razie wskazuje najbliższe przyszłe wyłączenie. Wartość `0` może oznaczać też mniej niż godzinę do rozpoczęcia lub brak zdarzeń. Wtedy `active` ma wartość `false`, a `type` rozróżnia `planned`, `outage` i `none`.
+
+Po błędzie pobierania danych sensor staje się niedostępny. Jeśli pierwsze pobranie się nie powiedzie, HA ponowi próbę konfiguracji. Sensor aktualizuje odliczanie oraz początek i koniec znanych przerw lokalnie, pomiędzy zapytaniami do PGE. Nowe awarie lub zmiany harmonogramu wykrywa przy kolejnym pobraniu.
+
+Jeśli komunikat zawiera kilka przedziałów czasowych, każdy z nich otrzymuje osobny wpis w kalendarzu. Integracja nie modyfikuje zdarzeń już dodanych przez starszą wersję.
 
 ### Funkcje
 - Sensor pokazujący **liczbę godzin do najbliższego wyłączenia** (wartość zaokrąglona w dół).
@@ -33,7 +43,7 @@ Niestandardowa integracja dla Home Assistant pobierająca planowane/aktywne prze
 ### Konfiguracja
 - Krok 1: Stwórz lokalny kalendarz w HA
 - Krok 2: Podaj nazwę miejscowości  
-- Krok 3: Podaj nazwę ulicy  
+- Krok 3: Wybierz ulicę, jeśli kreator o nią poprosi.
 - Krok 4: Wybierz encję lokalnego kalendarza, do którego zostaną dodane zdarzenia. (**WYMAGANE**)
 - Każda kombinacja `miejscowość + ulica` może być dodana tylko raz.
 
@@ -49,6 +59,16 @@ Niestandardowa integracja dla Home Assistant pobierająca planowane/aktywne prze
 ## 🇬🇧 EN (English)
 
 Custom integration for Home Assistant that fetches planned/active power outages for a selected **city + street** from **PGE Dystrybucja**.
+
+### Test release 0.1.6b1
+
+Back up Home Assistant before trying this pre-release through HACS or Marketplace. Use a separate local calendar for test locations.
+
+During an outage the sensor shows `0` hours and `active: true`. Otherwise it shows hours until the next outage. A value of `0` can also mean less than one hour until the next outage or an empty schedule. In both cases `active` is `false`. Check `type` for `planned`, `outage` or `none`.
+
+A failed refresh makes the sensor unavailable. Home Assistant retries a failed initial setup. The countdown and start/end transitions for known outages update locally between API requests. New incidents and schedule changes appear after the next successful poll.
+
+Notices with multiple time windows produce separate calendar events. Previously imported events remain unchanged.
 
 ### Features
 - A sensor showing **number of hours until the next outage** (floored).
@@ -72,7 +92,7 @@ Custom integration for Home Assistant that fetches planned/active power outages 
 ### Configuration
 - Step 1: Create local calendar in HA
 - Step 2: Enter **City**  
-- Step 3: Enter **Street**  
+- Step 3: Enter **Street** if prompted.
 - Step 4: Choose the **local calendar entity** that will receive outage events (**REQUIRED**)  
 - Each `city + street` combination can be added **only once**.
 

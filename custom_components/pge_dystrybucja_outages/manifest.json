@@ -1,7 +1,7 @@
 {
   "domain": "pge_dystrybucja_outages",
   "name": "PGE Dystrybucja Outages",
-  "version": "0.1.5",
+  "version": "0.1.6b1",
   "config_flow": true,
   "documentation": "https://github.com/gregopl/PGE-Dystrybucja-Outages#readme",
   "issue_tracker": "https://github.com/gregopl/PGE-Dystrybucja-Outages/issues",

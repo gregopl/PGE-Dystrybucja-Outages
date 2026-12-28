@@ -1,34 +1,32 @@
-
 from __future__ import annotations
-import asyncio
-import logging
-import voluptuous as vol
-from typing import List, Tuple
+
 import json
+import logging
+
+import voluptuous as vol
 from aiohttp import ClientError, ClientTimeout
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import selector
 
-_LOGGER = logging.getLogger(__name__)
-
 from .const import (
+    CONF_CALENDAR_ENTITY,
+    CONF_CITY,
+    CONF_CITY_LABEL,
+    CONF_CITY_SYM,
+    CONF_SCAN_INTERVAL,
+    CONF_STREET,
+    CONF_STREET_LABEL,
+    CONF_STREET_SYM,
+    DEFAULT_HEADERS,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     FALCON_BASE,
-    CONF_CITY,
-    CONF_STREET,
-    CONF_CITY_SYM,
-    CONF_STREET_SYM,
-    CONF_CALENDAR_ENTITY,
-    CONF_SCAN_INTERVAL,
-    DEFAULT_SCAN_INTERVAL,
-    CONF_CITY_LABEL,
-    CONF_STREET_LABEL,
 )
 
+_LOGGER = logging.getLogger(__name__)
 TIMEOUT = ClientTimeout(total=10, connect=5)
-HEADERS = {"Accept": "application/json, text/plain, */*", "User-Agent": "HA-PGEDystrybucjaOutages/0.1.0"}
 
 OPTIONS_SCHEMA = vol.Schema({
     vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): int,
@@ -50,25 +48,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._city_label: str | None = None
         self._street_label: str | None = None
         self._calendar_entity: str | None = None
-        self._cand_cities: List[Tuple[str, str]] = []  # (label, sym)
-        self._cand_streets: List[Tuple[str, str]] = []  # (label, sym)
-        self._city_has_streets: bool | None = None
-        self._small_street_list: List[Tuple[str, str]] | None = None  # for <=5 streets
+        self._cand_cities: list[tuple[str, str]] = []  # (label, sym)
+        self._cand_streets: list[tuple[str, str]] = []  # (label, sym)
+        self._small_street_list: list[tuple[str, str]] | None = None  # for <=5 streets
         self._small_schema = None
 
     async def _get_json(self, url: str, params: dict):
         session = async_get_clientsession(self.hass)
-        async with session.get(url, params=params, headers=HEADERS, timeout=TIMEOUT) as resp:
-            if resp.status >= 400:
-                text = await resp.text()
-                _LOGGER.error("PGE Falcon API HTTP %s for %s; body: %r", resp.status, url, text[:300])
-                raise ClientError(f"HTTP {resp.status}")
-            try:
-                return await resp.json(content_type=None)
-            except Exception as err:
-                text = await resp.text()
-                _LOGGER.error("PGE Falcon API JSON parse error for %s: %s; body: %r", url, err, text[:300])
-                raise
+        async with session.get(url, params=params, headers=DEFAULT_HEADERS, timeout=TIMEOUT) as resp:
+            resp.raise_for_status()
+            return await resp.json(content_type=None)
 
     async def _tr(self, key_suffix: str, default: str) -> str:
         try:
@@ -77,7 +66,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             tr = await async_get_translations(self.hass, lang, category="component", integrations=[DOMAIN])
             key = f"component.{DOMAIN}.{key_suffix}"
             return tr.get(key, default)
-        except Exception:
+        except (KeyError, ValueError, OSError):
             return default
 
     async def _list_city_streets(self, city_sym: str):
@@ -85,18 +74,17 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data = await self._get_json(f"{FALCON_BASE}/street", {"citySym": city_sym, "name": ""})
             if isinstance(data, list):
                 return data
-        except Exception:
-            pass
+        except (TimeoutError, ClientError, ValueError) as err:
+            _LOGGER.debug("Could not retrieve the street list: %s", type(err).__name__)
         return None
 
-    async def _check_city_has_streets(self, city_sym: str) -> bool:
-        streets = await self._list_city_streets(city_sym)
-        if streets is None:
-            return True
-        return len(streets) > 0
-
-    async def _maybe_small_street_flow(self) -> bool:
+    async def _street_or_calendar(self):
+        """Use a single Falcon response to decide which step to show."""
         streets = await self._list_city_streets(self._city_sym)
+        if streets == []:
+            self._street_sym = None
+            self._street_label = ""
+            return await self.async_step_calendar()
         if streets is not None and len(streets) <= 5:
             self._small_street_list = [(s.get("name"), str(s.get("symUl"))) for s in streets]
 
@@ -109,8 +97,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._small_schema = vol.Schema({
                 vol.Required(CONF_STREET_SYM, description={"name": field_label}): street_selector
             })
-            return True
-        return False
+            return self.async_show_form(step_id="pick_street_small", data_schema=self._small_schema)
+        return await self.async_step_street()
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -124,14 +112,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             c = data[0]
                             self._city_sym = str(c.get("citySym"))
                             self._city_label = f"{c.get('voivodeshipName')} / {c.get('countyName')} / {c.get('cityName')}"
-                            self._city_has_streets = await self._check_city_has_streets(self._city_sym)
-                            if not self._city_has_streets:
-                                self._street_sym = None
-                                self._street_label = ""
-                                return await self.async_step_calendar()
-                            if await self._maybe_small_street_flow():
-                                return self.async_show_form(step_id="pick_street_small", data_schema=self._small_schema)
-                            return await self.async_step_street()
+                            return await self._street_or_calendar()
                         else:
                             self._cand_cities = [
                                 (f"{c.get('voivodeshipName')} / {c.get('countyName')} / {c.get('cityName')} [{c.get('citySym')}]", str(c.get('citySym')))
@@ -143,10 +124,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             return self.async_show_form(step_id="pick_city", data_schema=schema)
                     else:
                         errors[CONF_CITY] = "city_not_found"
-                except (ClientError, asyncio.TimeoutError, json.JSONDecodeError):
+                except (TimeoutError, ClientError, json.JSONDecodeError):
                     errors["base"] = "cannot_connect"
-                except Exception as err:
-                    _LOGGER.exception("Unexpected error during city lookup: %s", err)
+                except Exception:
+                    _LOGGER.exception("Unexpected error during city lookup")
                     errors["base"] = "unknown"
             else:
                 errors[CONF_CITY] = "city_required"
@@ -161,14 +142,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if s == sym:
                     self._city_sym = s
                     self._city_label = _strip_sym(label)
-                    self._city_has_streets = await self._check_city_has_streets(self._city_sym)
-                    if not self._city_has_streets:
-                        self._street_sym = None
-                        self._street_label = ""
-                        return await self.async_step_calendar()
-                    if await self._maybe_small_street_flow():
-                        return self.async_show_form(step_id="pick_street_small", data_schema=self._small_schema)
-                    return await self.async_step_street()
+                    return await self._street_or_calendar()
         return self.async_abort(reason="city_required")
 
     async def async_step_pick_street_small(self, user_input=None):
@@ -189,11 +163,6 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_street(self, user_input=None):
         errors = {}
-        if self._city_has_streets is False:
-            self._street_sym = None
-            self._street_label = ""
-            return await self.async_step_calendar()
-
         if user_input is not None:
             street = (user_input.get(CONF_STREET) or "").strip()
             if street:
@@ -212,10 +181,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             return self.async_show_form(step_id="pick_street", data_schema=schema)
                     else:
                         errors[CONF_STREET] = "street_not_found"
-                except (ClientError, asyncio.TimeoutError, json.JSONDecodeError):
+                except (TimeoutError, ClientError, json.JSONDecodeError):
                     errors["base"] = "cannot_connect"
-                except Exception as err:
-                    _LOGGER.exception("Unexpected error during street lookup: %s", err)
+                except Exception:
+                    _LOGGER.exception("Unexpected error during street lookup")
                     errors["base"] = "unknown"
             else:
                 errors[CONF_STREET] = "street_required"

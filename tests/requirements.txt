@@ -1,0 +1,4 @@
+pytest==9.2.0
+pytest-asyncio==1.5.0
+# Keep the pycares API expected by the aiodns version in HA 2025.6.
+pycares==4.11.0 ; python_version == '3.13'
