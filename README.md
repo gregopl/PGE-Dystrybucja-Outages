@@ -1,7 +1,7 @@
 # PGE Dystrybucja Wyłączenia | PGE Dystrybucja Outages
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-blue.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-0.1.6b2-orange)
+![Version](https://img.shields.io/badge/version-0.1.6-green)
 [![Issues](https://img.shields.io/github/issues/gregopl/PGE-Dystrybucja-Outages)](https://github.com/gregopl/PGE-Dystrybucja-Outages/issues)
 [![Stars](https://img.shields.io/github/stars/gregopl/PGE-Dystrybucja-Outages?style=social)](https://github.com/gregopl/PGE-Dystrybucja-Outages/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gregopl/PGE-Dystrybucja-Outages/blob/main/LICENSE)
@@ -9,50 +9,50 @@
 
 ## 🇵🇱 PL (Polski)
 
-Niestandardowa integracja dla Home Assistant pobierająca planowane/aktywne przerwy w dostawie prądu dla wybranej **miejscowości + ulicy** z **PGE Dystrybucja**.
+Integracja dla Home Assistanta pobiera z PGE Dystrybucja informacje o awariach i planowanych wyłączeniach. Możesz monitorować wiele lokalizacji. Każda ma osobny sensor i może korzystać ze wspólnego kalendarza lokalnego.
 
-### Wersja testowa 0.1.6b2
+### Aktualizacja do [0.1.6](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.1.6)
 
-Wersja do testów w HACS i Marketplace. Przed instalacją wykonaj kopię zapasową. Jeśli wypróbowujesz inną miejscowość, wybierz osobny kalendarz lokalny.
+Zainstaluj aktualizację i **uruchom ponownie Home Assistant**. Samo przeładowanie wpisu nie wczyta nowego kodu. Zachowaj skonfigurowane adresy i kalendarz.
 
-**Poprawka w becie 2** — jeśli PGE pobierze dane podczas startu HA, zanim wybrany kalendarz będzie dostępny, integracja poczeka na jego uruchomienie. Następnie zapisze pobrane wydarzenia bez ręcznego przeładowywania wpisu. Po błędzie zapisu ponowi próbę po 30 sekundach, a w razie kolejnych niepowodzeń po 2 i 10 minutach. Wcześniej zapisane identyfikatory pozostają ważne.
+Wersja 0.1.6 poprawia pobieranie danych z PGE, pokazuje trwające wyłączenia i czeka na gotowość kalendarza przy starcie HA.
 
-Gdy trwa wyłączenie, sensor pokazuje `0` godzin i atrybut `active: true`. W przeciwnym razie wskazuje najbliższe przyszłe wyłączenie. Wartość `0` może oznaczać też mniej niż godzinę do rozpoczęcia lub brak zdarzeń. Wtedy `active` ma wartość `false`, a `type` rozróżnia `planned`, `outage` i `none`.
+### Jak odczytać sensor
 
-Po błędzie pobierania danych sensor staje się niedostępny. Jeśli pierwsze pobranie się nie powiedzie, HA ponowi próbę konfiguracji. Sensor aktualizuje odliczanie oraz początek i koniec znanych przerw lokalnie, pomiędzy zapytaniami do PGE. Nowe awarie lub zmiany harmonogramu wykrywa przy kolejnym pobraniu.
+Sensor pokazuje liczbę pełnych godzin do najbliższego wyłączenia. Trwające wyłączenie ma pierwszeństwo. W automatyzacjach sprawdzaj atrybut `active`, ponieważ wartość `0` może oznaczać kilka sytuacji.
 
-Jeśli komunikat zawiera kilka przedziałów czasowych, każdy z nich otrzymuje osobny wpis w kalendarzu. Integracja nie modyfikuje zdarzeń już dodanych przez starszą wersję.
+| Sytuacja | Stan sensora | `active` | `type` |
+|---|---|---|---|
+| Trwa awaria | `0` | `true` | `outage` |
+| Trwa planowane wyłączenie | `0` | `true` | `planned` |
+| Do planowanego wyłączenia zostało 45 minut | `0` | `false` | `planned` |
+| Brak wyłączeń w danych PGE | `0` | `false` | `none` |
+| Błąd odświeżania | `unavailable` | — | — |
 
-### Funkcje
-- Sensor pokazujący **liczbę godzin do najbliższego wyłączenia** (wartość zaokrąglona w dół).
-- Wszystkie znalezione zdarzenia dodawane są do wskazanego **kalendarza** (tytuły: _PGE Wyłączenie: Planowane_ / _PGE Wyłączenie: Awaria_).
-- **Wielostopniowa konfiguracja** z weryfikacją miejscowości i ulicy przez API PGE.
-- Możliwość monitorowania wielu miejscowości i ulic.
-- Blokada duplikatów.
+Atrybuty `start` i `stop` podają godziny wybranego zdarzenia. Sensor aktualizuje odliczanie oraz początek i koniec znanych przerw lokalnie. Nowe awarie i zmiany w harmonogramie pojawiają się po kolejnym pobraniu danych, domyślnie co 120 minut. Jeśli pierwsze połączenie się nie uda, HA ponowi próbę konfiguracji.
 
-### Instalacja (ręczna)
-1. Skopiuj katalog `custom_components/pge_dystrybucja_outages` do `/config/custom_components/pge_dystrybucja_outages`.
-2. Zrestartuj Home Assistant.
-3. Dodaj integrację w **Ustawienia → Urządzenia i Usługi**.
+### Kalendarz
 
-### Instalacja przez HACS (repozytorium niestandardowe)
-1. HACS → **Niestandardowe repozytoria**.
-2. Repozytorium: `https://github.com/gregopl/PGE-Dystrybucja-Outages`; **Typ:** Integracja.
-3. Kliknij **POBIERZ**.
-4. Zrestartuj Home Assistant.
-5. Dodaj integrację w **Ustawienia → Urządzenia i Usługi**.
+Każdy przedział czasowy z komunikatu PGE otrzymuje osobny wpis, zatytułowany *PGE Wyłączenie: Planowane* lub *PGE Wyłączenie: Awaria*. Gdy kalendarz uruchomi się po sensorach, integracja automatycznie zapisze pobrane wydarzenia. Po błędzie zapisu ponowi próbę po 30 sekundach, a w razie potrzeby po kolejnych 2 i 10 minutach.
 
-### Konfiguracja
-- Krok 1: Stwórz lokalny kalendarz w HA
-- Krok 2: Podaj nazwę miejscowości  
-- Krok 3: Wybierz ulicę, jeśli kreator o nią poprosi.
-- Krok 4: Wybierz encję lokalnego kalendarza, do którego zostaną dodane zdarzenia. (**WYMAGANE**)
-- Każda kombinacja `miejscowość + ulica` może być dodana tylko raz.
+Każda lokalizacja przechowuje identyfikatory zapisanych wydarzeń. Integracja nie edytuje wcześniej dodanych wpisów. Ręczne usunięcie wydarzenia z kalendarza nie resetuje zapamiętanego identyfikatora.
 
-### Wymagania / ikony
-- Brak dodatkowych zależności (korzysta z bibliotek HA).
+### Instalacja
 
-##  Uwagi
+Wymagany jest Home Assistant 2025.6.0 lub nowszy. Wybierz jedną metodę instalacji.
+
+- **Marketplace od HA 2026.11** — otwórz **Ustawienia → Marketplace → Add from link** i dodaj `https://github.com/gregopl/PGE-Dystrybucja-Outages`. Otwórz repozytorium i zainstaluj integrację.
+- **HACS do HA 2026.10** — w **Niestandardowych repozytoriach** dodaj `https://github.com/gregopl/PGE-Dystrybucja-Outages` jako integrację. Otwórz ją w HACS i wybierz **Pobierz**.
+- **Ręcznie** — pobierz [najnowsze wydanie](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/latest) i skopiuj katalog `custom_components/pge_dystrybucja_outages` do `/config/custom_components/pge_dystrybucja_outages`.
+
+### Pierwsza konfiguracja
+
+1. Uruchom ponownie Home Assistant i przygotuj kalendarz lokalny.
+2. W **Ustawienia → Urządzenia i usługi → Dodaj integrację** wyszukaj **PGE Dystrybucja**.
+3. Wpisz miejscowość i wybierz ulicę, jeśli kreator o nią poprosi. Przy pustej liście ulic kreator przechodzi od razu do wyboru kalendarza. Przy maksymalnie pięciu ulicach możesz wybrać **Pomiń**.
+4. Wybierz encję kalendarza lokalnego. Każdą kombinację miejscowości i ulicy możesz skonfigurować raz.
+
+### Uwagi
 - Nieoficjalna integracja. Wykorzystuje publiczne API używane przez strony internetowe PGE: `https://pgedystrybucja.pl/wylaczenia/planowane-wylaczenia` i `https://pgedystrybucja.pl/wylaczenia/aktualne-przerwy-w-dostawie-energii` (API URLs: `falcon.gkpge.pl`, `power-outage.gkpge.pl`)
 - Autor: @gregopl. <a href="https://www.buymeacoffee.com/gregopl" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 27px !important;width: 98px !important;" ></a>
 
@@ -60,50 +60,50 @@ Jeśli komunikat zawiera kilka przedziałów czasowych, każdy z nich otrzymuje 
 
 ## 🇬🇧 EN (English)
 
-Custom integration for Home Assistant that fetches planned/active power outages for a selected **city + street** from **PGE Dystrybucja**.
+This Home Assistant integration retrieves unplanned and scheduled power outages from PGE Dystrybucja. Each location has its own sensor. Multiple locations can share one local calendar.
 
-### Test release 0.1.6b2
+### Upgrading to [0.1.6](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.1.6)
 
-Back up Home Assistant before trying this pre-release through HACS or Marketplace. Use a separate local calendar for test locations.
+Install the update and **restart Home Assistant**. Reloading an entry alone will not load the new code. Keep your existing locations and calendar.
 
-**Beta 2** — if PGE data arrives before the selected calendar is ready at startup, the integration waits for the calendar and writes the cached events automatically. Failed writes are retried after 30 seconds, then after 2 and 10 minutes if needed. The integration keeps previously saved event IDs.
+Version 0.1.6 improves data retrieval, shows outages in progress and waits for the calendar to become available during startup.
 
-During an outage the sensor shows `0` hours and `active: true`. Otherwise it shows hours until the next outage. A value of `0` can also mean less than one hour until the next outage or an empty schedule. In both cases `active` is `false`. Check `type` for `planned`, `outage` or `none`.
+### Reading the sensor
 
-A failed refresh makes the sensor unavailable. Home Assistant retries a failed initial setup. The countdown and start/end transitions for known outages update locally between API requests. New incidents and schedule changes appear after the next successful poll.
+The sensor shows whole hours until the next outage. An ongoing outage takes priority. Use the `active` attribute in automations because several situations produce a value of `0`.
 
-Notices with multiple time windows produce separate calendar events. Previously imported events remain unchanged.
+| Situation | Sensor state | `active` | `type` |
+|---|---|---|---|
+| Unplanned outage in progress | `0` | `true` | `outage` |
+| Planned outage in progress | `0` | `true` | `planned` |
+| Planned outage in 45 minutes | `0` | `false` | `planned` |
+| No outages in the PGE feed | `0` | `false` | `none` |
+| Failed refresh | `unavailable` | — | — |
 
-### Features
-- A sensor showing **number of hours until the next outage** (floored).
-- Adds **all found outages** to the selected **calendar** (titles: _PGE Wyłączenie: Planowane_ / _PGE Wyłączenie: Awaria_).
-- **Multi-step configuration** with city & street validation via the public PGE API.
-- You can monitor **multiple cities and streets** (add multiple instances).
-- **Duplicate protection** (same city + street can be added only once).
+The `start` and `stop` attributes show the selected time window. The sensor updates the countdown and known start and end times locally. New incidents and schedule changes appear after the next successful poll, every 120 minutes by default. Home Assistant retries setup if the first request fails.
 
-### Manual installation
-1. Copy `custom_components/pge_dystrybucja_outages` to `/config/custom_components/pge_dystrybucja_outages`.
-2. Restart Home Assistant.
-3. Add the integration from **Settings → Devices & Services**.
+### Calendar
 
-### HACS (as a custom repository)
-1. HACS → Integrations → **Custom repositories**.
-2. Add repo URL: `https://github.com/gregopl/PGE-Dystrybucja-Outages`, Category: **Integration**.
-3. Click **DOWNLOAD**.
-4. Restart Home Assistant.
-5. Add the integration from **Settings → Devices & Services**.
+Each time window in a PGE notice gets a separate event titled *PGE Wyłączenie: Planowane* or *PGE Wyłączenie: Awaria*. If the calendar starts after the sensors, the integration writes the cached events once the calendar is ready. Failed writes are retried after 30 seconds, then after a further 2 and 10 minutes if needed.
 
-### Configuration
-- Step 1: Create local calendar in HA
-- Step 2: Enter **City**  
-- Step 3: Enter **Street** if prompted.
-- Step 4: Choose the **local calendar entity** that will receive outage events (**REQUIRED**)  
-- Each `city + street` combination can be added **only once**.
+Each location tracks its own saved event IDs. The integration leaves existing events unchanged. Deleting a calendar event manually does not reset its saved ID.
 
-### Requirements / Icons
-- No extra dependencies — uses Home Assistant’s built-in stack.
+### Installation
 
-## Credits / Notes
+Home Assistant 2025.6.0 or later is required. Choose one installation method.
+
+- **Marketplace on HA 2026.11 or later** — open **Settings → Marketplace → Add from link** and enter `https://github.com/gregopl/PGE-Dystrybucja-Outages`. Open the repository and install the integration.
+- **HACS through HA 2026.10** — add `https://github.com/gregopl/PGE-Dystrybucja-Outages` under **Custom repositories** as an integration. Open it in HACS and select **Download**.
+- **Manual** — download the [latest release](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/latest) and copy `custom_components/pge_dystrybucja_outages` to `/config/custom_components/pge_dystrybucja_outages`.
+
+### First setup
+
+1. Restart Home Assistant and prepare a local calendar.
+2. Go to **Settings → Devices & services → Add integration** and search for **PGE Dystrybucja**.
+3. Enter the city and select a street if prompted. If PGE returns no streets, the wizard skips this step. For lists of up to five streets, you can select **Skip**.
+4. Select the local calendar entity. Each city and street combination can be added once.
+
+### Credits / Notes
 - Unofficial integration. Uses public API used by the PGE’s websites: `https://pgedystrybucja.pl/wylaczenia/planowane-wylaczenia` and `https://pgedystrybucja.pl/wylaczenia/aktualne-przerwy-w-dostawie-energii` (API URLs: `falcon.gkpge.pl`, `power-outage.gkpge.pl`)
 - Author: @gregopl. <a href="https://www.buymeacoffee.com/gregopl" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 27px !important;width: 98px !important;" ></a>
 
