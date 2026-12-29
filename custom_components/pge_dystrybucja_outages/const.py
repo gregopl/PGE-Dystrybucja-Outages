@@ -2,7 +2,7 @@ from __future__ import annotations
 
 DOMAIN = "pge_dystrybucja_outages"
 PLATFORMS = ["sensor"]
-VERSION = "0.2.0b1"
+VERSION = "0.2.0"
 DEFAULT_HEADERS = {
     "Accept": "application/json, text/plain, */*",
     "User-Agent": f"HA-PGEDystrybucjaOutages/{VERSION}",

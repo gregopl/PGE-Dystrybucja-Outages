@@ -1,7 +1,7 @@
 # PGE Dystrybucja Wyłączenia | PGE Dystrybucja Outages
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-blue.svg)](https://hacs.xyz/)
-![Version](https://img.shields.io/badge/version-0.2.0b1-orange)
+![Version](https://img.shields.io/badge/version-0.2.0-green)
 [![Issues](https://img.shields.io/github/issues/gregopl/PGE-Dystrybucja-Outages)](https://github.com/gregopl/PGE-Dystrybucja-Outages/issues)
 [![Stars](https://img.shields.io/github/stars/gregopl/PGE-Dystrybucja-Outages?style=social)](https://github.com/gregopl/PGE-Dystrybucja-Outages/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/gregopl/PGE-Dystrybucja-Outages/blob/main/LICENSE)
@@ -11,11 +11,11 @@
 
 Integracja dla Home Assistanta pobiera z PGE Dystrybucja informacje o awariach i planowanych wyłączeniach. Możesz monitorować wiele lokalizacji. Każda ma osobny sensor i może korzystać ze wspólnego kalendarza lokalnego.
 
-### Wersja testowa [0.2.0b1](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.2.0b1)
+### Aktualizacja do [0.2.0](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.2.0)
 
 Zainstaluj aktualizację i **uruchom ponownie Home Assistant**. Samo przeładowanie wpisu nie wczyta nowego kodu. Zachowaj skonfigurowane adresy i kalendarz.
 
-Dotychczasowe adresy działają bez filtra numeru domu. Aby dodać numer, otwórz menu **⋮** przy wpisie integracji i wybierz **Skonfiguruj ponownie**. Wyczyszczenie pola przywraca poprzedni zakres. Identyfikator encji i wcześniejsze wydarzenia w kalendarzu pozostają bez zmian.
+Adresy dodane w wersji 0.1.6 lub starszej nadal obejmują całą wybraną miejscowość lub ulicę. Jeśli korzystasz z bety, zapisane numery domów zostaną zachowane. Aby dodać numer, otwórz menu **⋮** przy wpisie integracji i wybierz **Skonfiguruj ponownie**. Wyczyszczenie pola przywraca poprzedni zakres. Identyfikator encji i wcześniejsze wydarzenia w kalendarzu pozostają bez zmian.
 
 ### Jak działa numer domu
 
@@ -75,11 +75,11 @@ Wymagany jest Home Assistant 2025.6.0 lub nowszy. Wybierz jedną metodę instala
 
 This Home Assistant integration retrieves unplanned and scheduled power outages from PGE Dystrybucja. Each location has its own sensor. Multiple locations can share one local calendar.
 
-### Test release [0.2.0b1](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.2.0b1)
+### Upgrading to [0.2.0](https://github.com/gregopl/PGE-Dystrybucja-Outages/releases/tag/v0.2.0)
 
 Install the update and **restart Home Assistant**. Reloading an entry alone will not load the new code. Keep your existing locations and calendar.
 
-Existing locations keep their original coverage. To add a house number, open the **⋮** menu on the integration entry and choose **Reconfigure**. Clear the field to restore the previous coverage. The entity ID and existing calendar events stay unchanged.
+Locations added in 0.1.6 or earlier still cover the entire selected town or street. House numbers saved in the beta are preserved. To add a house number, open the **⋮** menu on the integration entry and choose **Reconfigure**. Clear the field to restore the previous coverage. The entity ID and existing calendar events stay unchanged.
 
 ### How house numbers work
 
